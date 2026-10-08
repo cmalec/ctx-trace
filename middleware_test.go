@@ -115,6 +115,20 @@ func TestMiddlewareAcceptPriority(t *testing.T) {
 			t.Errorf("context ID = %s, want %s", id, otherID)
 		}
 	})
+
+	t.Run("accept header wins over context ID", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodGet, "/x", nil)
+		req.Header.Set("X-Request-Id", testIDStr)
+		req = req.WithContext(ctxtrace.WithID(req.Context(), otherID))
+
+		_, id := serve(t, req, ctxtrace.WithGenerator(constGenerator(uuid.Nil)))
+
+		if id != testID {
+			t.Errorf("context ID = %s, want header value %s", id, testID)
+		}
+	})
 }
 
 func TestMiddlewareRejectsIncoming(t *testing.T) {
@@ -235,6 +249,15 @@ func TestMiddlewareSkipPaths(t *testing.T) {
 		}
 	})
 
+	t.Run("a later empty list clears earlier paths", func(t *testing.T) {
+		t.Parallel()
+
+		_, id := serve(t, httptest.NewRequest(http.MethodGet, "/metrics", nil),
+			ctxtrace.WithSkipPaths("/metrics"), ctxtrace.WithSkipPaths())
+
+		requireV7(t, id)
+	})
+
 	tests := []struct {
 		name     string
 		path     string
@@ -246,6 +269,7 @@ func TestMiddlewareSkipPaths(t *testing.T) {
 		{"not a prefix match", "/metrics/extra", []string{"/metrics"}, false},
 		{"unrelated path", "/api", []string{"/metrics"}, false},
 		{"empty list skips nothing", "/", []string{}, false},
+		{"matching is case-sensitive", "/Metrics", []string{"/metrics"}, false},
 	}
 
 	for _, tt := range tests {
@@ -294,15 +318,21 @@ func TestMiddlewareSkipFunc(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, id := serve(t, httptest.NewRequest(http.MethodGet, tt.path, nil), tt.opts...)
+			rec, id := serve(t, httptest.NewRequest(http.MethodGet, tt.path, nil), tt.opts...)
 
 			if tt.wantSkip {
 				if id != uuid.Nil {
-					t.Errorf("context ID = %s, want none for a skipped path", id)
+					t.Errorf("context ID = %s, want none for a skipped request", id)
+				}
+				if got := rec.Header().Get("X-Request-Id"); got != "" {
+					t.Errorf("response header = %q, want empty for a skipped request", got)
 				}
 				return
 			}
 			requireV7(t, id)
+			if got := rec.Header().Get("X-Request-Id"); got != id.String() {
+				t.Errorf("response header = %q, want %q", got, id.String())
+			}
 		})
 	}
 }
@@ -327,6 +357,50 @@ func TestMiddlewareNilGeneratorResult(t *testing.T) {
 	}
 	if got := rec.Header().Get("X-Request-Id"); got != "" {
 		t.Errorf("response header = %q, want empty", got)
+	}
+}
+
+func TestMiddlewareNestedReuse(t *testing.T) {
+	t.Parallel()
+
+	outer := ctxtrace.Middleware(ctxtrace.WithGenerator(constGenerator(testID)))
+	inner := ctxtrace.Middleware(ctxtrace.WithGenerator(constGenerator(otherID)))
+
+	var seen uuid.UUID
+	h := outer(inner(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, _ = ctxtrace.FromContext(r.Context())
+	})))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+
+	if seen != testID {
+		t.Errorf("handler saw %s, want the outer ID %s", seen, testID)
+	}
+	if got := rec.Header().Get("X-Request-Id"); got != testIDStr {
+		t.Errorf("response header = %q, want %q", got, testIDStr)
+	}
+}
+
+func TestMiddlewareGeneratedIDBypassesValidator(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	rejectAll := func(uuid.UUID) bool {
+		calls++
+		return false
+	}
+
+	rec, id := serve(t, httptest.NewRequest(http.MethodGet, "/x", nil),
+		ctxtrace.WithValidator(rejectAll), ctxtrace.WithGenerator(constGenerator(otherID)))
+
+	if id != otherID {
+		t.Errorf("context ID = %s, want generated %s", id, otherID)
+	}
+	if calls != 0 {
+		t.Errorf("validator was called %d times for a generated ID, want 0", calls)
+	}
+	if got := rec.Header().Get("X-Request-Id"); got != otherIDStr {
+		t.Errorf("response header = %q, want %q", got, otherIDStr)
 	}
 }
 

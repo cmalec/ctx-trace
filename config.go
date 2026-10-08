@@ -2,6 +2,7 @@ package ctxtrace
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -36,8 +37,8 @@ type config struct {
 func newConfig(opts []Option) *config {
 	c := &config{
 		responseHeader:   defaultResponseHeader,
-		acceptHeaders:    defaultAcceptHeaders,
-		propagateHeaders: defaultPropagateHeaders,
+		acceptHeaders:    slices.Clone(defaultAcceptHeaders),
+		propagateHeaders: slices.Clone(defaultPropagateHeaders),
 		generator:        NewID,
 		validator:        validID,
 	}

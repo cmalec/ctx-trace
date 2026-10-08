@@ -12,20 +12,22 @@ func TestParseID(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		in   string
-		want bool
+		name      string
+		in        string
+		want      bool
+		canonical string
 	}{
-		{"canonical", "01936d7a-7b4c-7890-abcd-ef1234567890", true},
-		{"uppercase", "01936D7A-7B4C-7890-ABCD-EF1234567890", true},
-		{"plain hex", "01936d7a7b4c7890abcdef1234567890", true},
-		{"urn", "urn:uuid:01936d7a-7b4c-7890-abcd-ef1234567890", true}, // 45 bytes: the maximum accepted length
-		{"nil UUID parses", uuid.Nil.String(), true},                   // version rejection is validID's job
-		{"empty", "", false},
-		{"too long", strings.Repeat("0", maxIDLen+1), false},
-		{"max length without urn prefix", strings.Repeat("0", maxIDLen), false},
-		{"truncated", "01936d7a-7b4c-7890-abcd-ef123456789", false},
-		{"bad hex", "01936d7a-7b4c-7890-abcd-ef123456789g", false},
+		{"canonical", "01936d7a-7b4c-7890-abcd-ef1234567890", true, "01936d7a-7b4c-7890-abcd-ef1234567890"},
+		{"uppercase", "01936D7A-7B4C-7890-ABCD-EF1234567890", true, "01936d7a-7b4c-7890-abcd-ef1234567890"},
+		{"plain hex", "01936d7a7b4c7890abcdef1234567890", true, "01936d7a-7b4c-7890-abcd-ef1234567890"},
+		{"braced", "{01936d7a-7b4c-7890-abcd-ef1234567890}", true, "01936d7a-7b4c-7890-abcd-ef1234567890"},
+		{"urn", "urn:uuid:01936d7a-7b4c-7890-abcd-ef1234567890", true, "01936d7a-7b4c-7890-abcd-ef1234567890"}, // 45 bytes: the maximum accepted length
+		{"nil UUID parses", uuid.Nil.String(), true, uuid.Nil.String()},                                        // version rejection is validID's job
+		{"empty", "", false, ""},
+		{"too long", strings.Repeat("0", maxIDLen+1), false, ""},
+		{"max length without urn prefix", strings.Repeat("0", maxIDLen), false, ""},
+		{"truncated", "01936d7a-7b4c-7890-abcd-ef123456789", false, ""},
+		{"bad hex", "01936d7a-7b4c-7890-abcd-ef123456789g", false, ""},
 	}
 
 	for _, tt := range tests {
@@ -39,8 +41,8 @@ func TestParseID(t *testing.T) {
 			if !tt.want {
 				return
 			}
-			if got := len(id.String()); got != 36 {
-				t.Errorf("parseID(%q).String() is %d bytes, want 36", tt.in, got)
+			if got := id.String(); got != tt.canonical {
+				t.Errorf("parseID(%q).String() = %q, want canonical %q", tt.in, got, tt.canonical)
 			}
 		})
 	}
@@ -56,6 +58,9 @@ func TestValidID(t *testing.T) {
 	}{
 		{"UUIDv7", uuid.MustParse("01936d7a-7b4c-7890-abcd-ef1234567890"), true},
 		{"UUIDv7 with Microsoft variant", uuid.MustParse("01936d7a-7b4c-7000-c000-000000000002"), false},
+		{"UUIDv7 with NCS variant", uuid.MustParse("01936d7a-7b4c-7000-0000-000000000001"), false},
+		{"UUIDv7 with Future variant", uuid.MustParse("01936d7a-7b4c-7000-e000-000000000001"), false},
+		{"UUIDv8", uuid.MustParse("01936d7a-7b4c-8000-8000-000000000001"), false},
 		{"UUIDv4", uuid.MustParse("9f4b2c3d-5e6f-4a1b-8c2d-3e4f5a6b7c8d"), false},
 		{"nil UUID", uuid.Nil, false},
 	}
@@ -121,6 +126,25 @@ func TestConfigDefaults(t *testing.T) {
 	}
 	if c.validator(uuid.New()) {
 		t.Error("validator must reject UUIDv4")
+	}
+}
+
+func TestNilOptionsIgnored(t *testing.T) {
+	t.Parallel()
+
+	c := newConfig([]Option{WithGenerator(nil), WithValidator(nil), WithSkipFunc(nil)})
+
+	if id := c.generator(); !validID(id) {
+		t.Errorf("generator() = %s, want the default UUIDv7 generator", id)
+	}
+	if !c.validator(uuid.MustParse("01936d7a-7b4c-7890-abcd-ef1234567890")) {
+		t.Error("validator must still be the default (accept UUIDv7)")
+	}
+	if c.validator(uuid.New()) {
+		t.Error("validator must still be the default (reject UUIDv4)")
+	}
+	if c.skipFunc != nil {
+		t.Error("a nil skip func must be ignored")
 	}
 }
 

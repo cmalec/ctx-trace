@@ -11,15 +11,18 @@ import (
 	"github.com/cmalec/ctx-trace"
 )
 
-// capturingTransport records the request it last received.
+// capturingTransport records every request it receives, keeping the most
+// recent one in req for convenience.
 type capturingTransport struct {
 	req  *http.Request
+	reqs []*http.Request
 	resp *http.Response
 	err  error
 }
 
 func (c *capturingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	c.req = r
+	c.reqs = append(c.reqs, r)
 	if c.resp == nil && c.err == nil {
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 	}
@@ -90,6 +93,41 @@ func TestRoundTripperOverwritesExistingHeader(t *testing.T) {
 
 	if got := base.req.Header.Get("X-Request-Id"); got != testIDStr {
 		t.Errorf("downstream header = %q, want %q", got, testIDStr)
+	}
+	if got := req.Header.Get("X-Request-Id"); got != "stale" {
+		t.Errorf("original request was modified: X-Request-Id = %q, want %q", got, "stale")
+	}
+}
+
+func TestRoundTripperReplaysSameRequest(t *testing.T) {
+	t.Parallel()
+
+	base := &capturingTransport{}
+	req := outgoingRequest(t, ctxtrace.WithID(context.Background(), testID))
+	rt := ctxtrace.RoundTripper(base)
+
+	for range 2 {
+		if _, err := rt.RoundTrip(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(base.reqs) != 2 {
+		t.Fatalf("base received %d requests, want 2", len(base.reqs))
+	}
+	if base.reqs[0] == base.reqs[1] {
+		t.Error("each RoundTrip must receive its own clone")
+	}
+	for i, r := range base.reqs {
+		if r == req {
+			t.Errorf("call %d received the original request, not a clone", i+1)
+		}
+		if got := r.Header.Get("X-Request-Id"); got != testIDStr {
+			t.Errorf("call %d downstream header = %q, want %q", i+1, got, testIDStr)
+		}
+	}
+	if got := req.Header.Get("X-Request-Id"); got != "" {
+		t.Errorf("original request was modified: X-Request-Id = %q", got)
 	}
 }
 
@@ -167,6 +205,7 @@ func TestRoundTripperSkips(t *testing.T) {
 	}{
 		{"skip path", []ctxtrace.Option{ctxtrace.WithSkipPaths("/api")}, ""},
 		{"skip func", []ctxtrace.Option{ctxtrace.WithSkipFunc(func(*http.Request) bool { return true })}, ""},
+		{"skip func returns false", []ctxtrace.Option{ctxtrace.WithSkipFunc(func(*http.Request) bool { return false })}, testIDStr},
 		{"no skip", []ctxtrace.Option{ctxtrace.WithSkipPaths("/other")}, testIDStr},
 	}
 

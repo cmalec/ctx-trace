@@ -49,7 +49,9 @@ func WithPropagateHeaders(names ...string) Option {
 // canonical trace ID to. The name is canonicalized with
 // [http.CanonicalHeaderKey]. The default is "X-Request-Id".
 //
-// WithResponseHeader("") disables writing a response header.
+// WithResponseHeader("") disables writing a response header. A name that is
+// not a valid HTTP header field name is passed through unchanged and is
+// dropped by net/http when the response is written.
 func WithResponseHeader(name string) Option {
 	return optionFunc(func(c *config) {
 		if name == "" {

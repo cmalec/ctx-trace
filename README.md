@@ -35,6 +35,12 @@ Handlers read the ID from the request context:
 ```go
 func handleUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := ctxtrace.FromContext(r.Context())
+	if !ok {
+		// Middleware always installs an ID on traced routes; a missing ID
+		// means the route is skipped or the middleware is not installed.
+		http.Error(w, "missing trace ID", http.StatusInternalServerError)
+		return
+	}
 	log.Println("trace id:", id)
 }
 ```

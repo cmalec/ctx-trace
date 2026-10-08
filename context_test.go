@@ -22,6 +22,7 @@ func TestNewID(t *testing.T) {
 
 	const n = 1000
 	seen := make(map[uuid.UUID]struct{}, n)
+	prev := id
 	for range n {
 		id := ctxtrace.NewID()
 		requireV7(t, id)
@@ -29,6 +30,10 @@ func TestNewID(t *testing.T) {
 			t.Fatalf("NewID returned duplicate ID %s", id)
 		}
 		seen[id] = struct{}{}
+		if prev.String() >= id.String() {
+			t.Fatalf("NewID is not time-sortable: %s generated after %s", id, prev)
+		}
+		prev = id
 	}
 }
 

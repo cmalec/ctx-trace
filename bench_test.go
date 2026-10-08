@@ -12,11 +12,12 @@ import (
 func BenchmarkMiddleware(b *testing.B) {
 	handler := ctxtrace.Middleware()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/users/42", nil)
-	rec := httptest.NewRecorder()
 
 	b.ReportAllocs()
 	for b.Loop() {
-		handler.ServeHTTP(rec, req)
+		// A fresh recorder per iteration: a reused one accumulates state
+		// across iterations.
+		handler.ServeHTTP(httptest.NewRecorder(), req)
 	}
 }
 
@@ -24,11 +25,12 @@ func BenchmarkMiddlewareIncoming(b *testing.B) {
 	handler := ctxtrace.Middleware()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/users/42", nil)
 	req.Header.Set("X-Request-Id", testIDStr)
-	rec := httptest.NewRecorder()
 
 	b.ReportAllocs()
 	for b.Loop() {
-		handler.ServeHTTP(rec, req)
+		// A fresh recorder per iteration: a reused one accumulates state
+		// across iterations.
+		handler.ServeHTTP(httptest.NewRecorder(), req)
 	}
 }
 

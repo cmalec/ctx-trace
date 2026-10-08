@@ -19,12 +19,13 @@ import "net/http"
 // with [FromContext] or [FromContextString], and written to the response header
 // configured with [WithResponseHeader] (by default "X-Request-Id"). The
 // response header always carries the canonical form of the ID, which may
-// differ from the incoming representation.
+// differ from the incoming representation. It is set before the wrapped
+// handler runs, so the handler can still overwrite or delete it.
 //
-// Requests whose path is skipped with [WithSkipPaths] or [WithSkipFunc] are
-// passed through untouched: no header is read or written and no ID is added to
-// the context. If the generator returns uuid.Nil, the request is also passed
-// through untraced (this cannot happen with the default generator).
+// Requests skipped with [WithSkipPaths] or [WithSkipFunc] are passed through
+// untouched: no header is read or written and no ID is added to the context.
+// If the generator returns uuid.Nil, the request is also passed through
+// untraced (this cannot happen with the default generator).
 //
 // Middleware is safe for concurrent use, and can be installed more than once
 // in a handler chain: the inner instance reuses the ID that the outer one
